@@ -1,205 +1,132 @@
-# Store Catalogue (katApp)
+# katapp
 
-A simple product catalogue web app. Customers browse products (image, description,
-price) with search + category filtering. You manage **categories** and **products**
-through a password-protected admin area.
+[![CI](https://github.com/DujoBenja/katapp/actions/workflows/ci.yml/badge.svg)](https://github.com/DujoBenja/katapp/actions/workflows/ci.yml)
 
-Built with **React + Vite** on the frontend and **Supabase** (hosted Postgres +
-file storage + auth) as the backend — no custom server to run.
+A product catalogue for a small shop. Customers browse categories and products; the
+owner manages everything from a password-protected admin page. It runs in production
+at **[pivskatvrdja.hr](https://pivskatvrdja.hr)**.
 
----
+![Catalogue home page: a search box above a grid of category cards](docs/screenshot.jpg)
 
-## 1. Create your Supabase project (one time)
+The interface is in Croatian, the language of the shop's customers.
 
-1. Go to <https://supabase.com>, sign up (free), and create a **new project**.
-   Pick a strong database password and a region near you.
-2. Wait ~1 minute for it to provision.
+## Features
 
-### 1a. Create the database tables, security rules, and image bucket
+**For visitors**
 
-In the Supabase dashboard, open **SQL Editor → New query**, paste the SQL below,
-and click **Run**:
+- Home page with a grid of categories and a section of featured products.
+- Search as you type across product names.
+- Category pages that list subcategories and every product in the category and its
+  subcategories.
+- Product details in a dialog: large photo, description, and the price in euros in
+  the Croatian format (`12,00 €`).
 
-```sql
--- Categories (each has a name and an optional image)
-create table categories (
-  id uuid primary key default gen_random_uuid(),
-  name text not null unique,
-  image_url text,
-  created_at timestamptz default now()
-);
+**For the shop owner** (`/admin`, behind email and password login)
 
--- Products (category optional; set null if its category is deleted)
-create table products (
-  id uuid primary key default gen_random_uuid(),
-  name text not null,
-  description text,
-  price numeric(10,2) not null default 0,
-  category_id uuid references categories(id) on delete set null,
-  image_url text,
-  created_at timestamptz default now()
-);
+- Add, edit and delete products, each with a photo.
+- Organise products into categories and one level of subcategories, each with an
+  optional image.
+- Star products to feature them; the most recently starred one shows first.
+- Find products by name or category.
 
--- Enable Row Level Security
-alter table categories enable row level security;
-alter table products  enable row level security;
+Content changes are live as soon as they are saved. Only code changes need a deploy.
 
--- Anyone can read; only signed-in admins can write
-create policy "public read categories" on categories for select using (true);
-create policy "auth write categories" on categories for all
-  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
-
-create policy "public read products" on products for select using (true);
-create policy "auth write products" on products for all
-  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
-
--- Storage bucket for product images (public read)
-insert into storage.buckets (id, name, public) values ('product-images','product-images', true);
-create policy "public read images" on storage.objects for select
-  using (bucket_id = 'product-images');
-create policy "auth upload images" on storage.objects for insert
-  with check (bucket_id = 'product-images' and auth.role() = 'authenticated');
-create policy "auth update images" on storage.objects for update
-  using (bucket_id = 'product-images' and auth.role() = 'authenticated');
-create policy "auth delete images" on storage.objects for delete
-  using (bucket_id = 'product-images' and auth.role() = 'authenticated');
-```
-
-### 1b. Create your admin login
-
-Go to **Authentication → Users → Add user**. Enter the email + password you want
-to log in with. (Tip: turn off "Send confirmation email" / mark it confirmed so you
-can log in immediately.)
-
-### 1c. Copy your project keys
-
-Go to **Settings → API** and copy:
-
-- **Project URL**
-- **publishable** key (`sb_publishable_…`) — or the legacy **anon public** key
-
----
-
-## 2. Configure the app
-
-```bash
-cp .env.example .env
-```
-
-Open `.env` and paste your values:
+## How it works
 
 ```
-VITE_SUPABASE_URL=https://your-project-ref.supabase.co
-VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxxxxxxxxxxx
+Browser ──► nginx            static files (the React app)
+   │
+   └──────► Supabase         Postgres: products and categories
+                             Auth:     admin login
+                             Storage:  product and category images
 ```
 
-> The publishable key is safe to use in the frontend — your data is protected by the
-> Row Level Security policies created above (public read, admin-only write).
+There is no custom backend. The React app talks to Supabase directly with the
+publishable key, and the database enforces the rules itself:
 
----
+- **Access.** Row Level Security lets anyone read products and categories and lets
+  only signed-in users write. The same rule guards the image bucket.
+- **Category names** are unique among siblings rather than globally. A unique index
+  over `(coalesce(parent_id, <zero uuid>), name)` also covers top-level categories,
+  where a plain unique index would treat every `NULL` parent as distinct.
+- **Deleting.** A category that still has subcategories cannot be deleted
+  (`on delete restrict`), while deleting a category leaves its products uncategorised
+  (`on delete set null`). The admin page turns the Postgres error codes into readable
+  messages.
+- **Featured order** is stable. `featured_at` records when a product was starred, and
+  saving a featured product again keeps its place.
 
-## 3. Run it
+The full schema is in [`supabase/schema.sql`](supabase/schema.sql).
 
-```bash
-npm install
-npm run dev
-```
+## Tech stack
 
-Open <http://localhost:5173>.
+- React 18, React Router 6, Vite 5
+- Supabase: Postgres, Auth, Storage
+- nginx for hosting
+- ESLint, Node's built-in test runner, GitHub Actions
 
-- `/` — public catalogue (search + category filter)
-- `/login` — admin login (the user you created in step 1b)
-- `/admin` — manage categories and products (protected)
+## Run it locally
 
-### First steps in the admin area
+You need Node.js 24 and a free [Supabase](https://supabase.com) project.
 
-1. Log in at `/login`.
-2. Under **Categories**, add a category (e.g. "Shoes"). *Create categories before
-   products so you can assign them.*
-3. Under **Add product**, fill in name / description / price, choose a category,
-   upload an image, and save. It appears on the catalogue immediately.
+1. **Create the database.** In the Supabase dashboard open **SQL Editor → New query**,
+   paste [`supabase/schema.sql`](supabase/schema.sql) and run it.
+2. **Create the admin user.** Under **Authentication → Users**, add a user with an
+   email and password. Then switch off **Allow new users to sign up** in the
+   Authentication settings. The write policies trust every signed-in user, so
+   sign-ups must stay closed.
+3. **Add your keys.** Copy `.env.example` to `.env` and fill in the project URL and
+   the publishable key from the project's API settings.
+4. **Start the app.**
 
----
+   ```bash
+   npm install
+   npm run dev
+   ```
 
-## 4. Build for production
+   Open <http://localhost:5173>, log in at `/login`, add a category, then add
+   products.
 
-```bash
-npm run build      # outputs static files to dist/
-npm run preview    # preview the production build locally
-```
+The publishable key is meant to be public. Row Level Security is what protects the
+data.
 
-> ⚠️ The Supabase URL + publishable key are baked into the build, so `.env` must be
-> set **before** you run `npm run build`.
+## Scripts
 
----
-
-## 5. Deploy to your Contabo server (self-hosted)
-
-The app is just static files served by **nginx**; the database/images/auth stay on
-Supabase Cloud. You only need to (a) put the built files on the server and (b) point
-your domain at it with HTTPS.
-
-### 5a. One-time server setup (run on the Contabo box via SSH)
-
-```bash
-ssh youruser@your.server.ip
-
-sudo apt update
-sudo apt install -y nginx
-sudo mkdir -p /var/www/katapp
-
-# nginx site config
-sudo nano /etc/nginx/sites-available/katapp     # paste deploy/nginx.conf.example, edit server_name
-sudo ln -s /etc/nginx/sites-available/katapp /etc/nginx/sites-enabled/
-sudo rm -f /etc/nginx/sites-enabled/default      # optional: remove the default page
-sudo nginx -t && sudo systemctl reload nginx
-```
-
-Point your **domain's DNS** A record (and a `www` record) at the server's IP. Wait for
-it to propagate (usually minutes), then add free HTTPS:
-
-```bash
-sudo apt install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
-```
-
-Certbot edits the nginx config to serve HTTPS and auto-renews the certificate.
-
-### 5b. Deploy / update the site (run locally, from this folder)
-
-Edit `SERVER_USER`, `SERVER_HOST`, and `REMOTE_DIR` at the top of `deploy.sh`, then:
-
-```bash
-./deploy.sh
-```
-
-This builds the app and `rsync`s `dist/` to the server. Re-run it any time you change
-the code. (It needs `rsync` and `ssh` locally — both standard on macOS/Linux.)
-
-> Note: editing **products and categories** does *not* require redeploying — that data
-> lives in Supabase and updates instantly through the `/admin` page. You only redeploy
-> when the app's **code** changes.
-
----
+| Command | What it does |
+|---|---|
+| `npm run dev` | Start the dev server on port 5173 |
+| `npm run build` | Build static files into `dist/` |
+| `npm run preview` | Serve the production build locally |
+| `npm run lint` | Run ESLint |
+| `npm test` | Run the unit tests |
 
 ## Project structure
 
 ```
-deploy.sh               build + upload to your server
-deploy/nginx.conf.example   nginx site config template
 src/
-  main.jsx              app entry + router
-  App.jsx               layout, header/nav, routes
+  main.jsx              entry point: router and auth provider
+  App.jsx               layout (header, footer) and routes
   supabase.js           Supabase client
-  data.js               products & categories CRUD + image upload helpers
-  auth.jsx              session context + ProtectedRoute
-  format.js             EUR price formatting
-  pages/
-    Catalogue.jsx       public grid + search + category filter
-    Login.jsx           admin sign-in
-    Admin.jsx           dashboard: categories + products
-  components/
-    ProductCard.jsx     catalogue card
-    ProductForm.jsx     create/edit product + image upload
-    CategoryManager.jsx add/delete categories
+  auth.jsx              session context and the /admin route guard
+  data.js               queries: products, categories, image upload
+  catalog.js            pure rules: category tree, labels, featured order
+  format.js             price formatting
+  styles.css            all styling
+  pages/                Home, CategoryPage, Login, Admin
+  components/           CategoryCard, ProductCard, ProductModal, ProductForm,
+                        CategoryManager
+supabase/schema.sql     tables, constraints, access policies, image bucket
+deploy.sh               build and upload to the server
+deploy/                 nginx config template and one-time server setup script
+docs/deployment.md      hosting guide
 ```
+
+## Deployment
+
+The build is a folder of static files, so any static host works. The live site runs
+on nginx on a VPS: see [docs/deployment.md](docs/deployment.md).
+
+## Licence
+
+The code is released under the [MIT licence](LICENSE). The shop's name, logo, photos
+and catalogue content are not covered by it.
