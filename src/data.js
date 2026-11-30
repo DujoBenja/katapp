@@ -1,4 +1,8 @@
 import { supabase, IMAGE_BUCKET } from './supabase'
+import { featuredFields } from './catalog'
+
+// Pure helpers live in catalog.js; re-exported so callers keep one import path.
+export { buildCategoryTree, categoryLabel } from './catalog'
 
 // ---- Categories -----------------------------------------------------------
 
@@ -39,21 +43,6 @@ export async function updateCategory(id, { name, file, image_url }) {
   return data
 }
 
-// Top-level categories, each with its `children` (subcategories), both sorted by name.
-export function buildCategoryTree(categories) {
-  const top = categories.filter((c) => !c.parent_id)
-  return top.map((c) => ({
-    ...c,
-    children: categories.filter((s) => s.parent_id === c.id),
-  }))
-}
-
-// "Kategorija › Potkategorija" label for a product's embedded category.
-export function categoryLabel(category) {
-  if (!category) return ''
-  return category.parent?.name ? `${category.parent.name} › ${category.name}` : category.name
-}
-
 export async function deleteCategory(category) {
   const { error } = await supabase.from('categories').delete().eq('id', category.id)
   if (error) throw error
@@ -71,15 +60,6 @@ const byFeaturedThenNewest = (query) =>
   query
     .order('featured_at', { ascending: false, nullsFirst: false })
     .order('created_at', { ascending: false })
-
-// is_featured + featured_at for a write; keeps the original star time when an
-// already-featured product is saved again, so it doesn't jump back to first place.
-function featuredFields(isFeatured, previousFeaturedAt) {
-  return {
-    is_featured: !!isFeatured,
-    featured_at: isFeatured ? previousFeaturedAt || new Date().toISOString() : null,
-  }
-}
 
 export async function listProducts() {
   const { data, error } = await byFeaturedThenNewest(
