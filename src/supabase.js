@@ -8,7 +8,6 @@ const key =
 
 // Fail loudly if env is missing so the cause is obvious during setup.
 if (!url || !key) {
-  // eslint-disable-next-line no-console
   console.error(
     'Missing Supabase config. Copy .env.example to .env and set ' +
       'VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY, then restart the dev server.'
